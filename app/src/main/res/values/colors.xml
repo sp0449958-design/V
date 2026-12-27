@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="virgo_void">#FF03050D</color>
+    <color name="virgo_navy">#FF0A1128</color>
+    <color name="virgo_cyan">#FF38BDF8</color>
+    <color name="virgo_violet">#FF8B5CF6</color>
+    <color name="black">#FF000000</color>
+    <color name="white">#FFFFFFFF</color>
+</resources>

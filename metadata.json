@@ -1,0 +1,6 @@
+{
+  "name": "VIRGO AI",
+  "description": "Personal Android AI assistant with multilingual Gemini conversations (English, Hindi, Nepali), voice commands, phone automation, notification reply helper, social media prep, and smart tools.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

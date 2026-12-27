@@ -1,0 +1,16 @@
+<resources>
+    <string name="app_name">VIRGO AI</string>
+    <string name="app_tagline">Your World, Your Voice, Your Assistant.</string>
+    <string name="notification_listener_label">VIRGO AI Notification Assistant</string>
+    <string name="device_admin_label">VIRGO AI Screen Lock</string>
+    <string name="device_admin_description">Allows VIRGO AI to lock your screen only when you explicitly ask or tap Lock Screen.</string>
+    <string name="voice_channel_name">VIRGO Voice Listening</string>
+    <string name="voice_channel_desc">Shows when VIRGO AI is actively listening for voice commands.</string>
+    <string name="reminder_channel_name">VIRGO Reminders</string>
+    <string name="reminder_channel_desc">Scheduled reminders created with VIRGO AI.</string>
+    <string name="nav_home">Home</string>
+    <string name="nav_chat">Chat</string>
+    <string name="nav_control">Control</string>
+    <string name="nav_tools">Tools</string>
+    <string name="nav_settings">Settings</string>
+</resources>
