@@ -1,11 +1,16 @@
 package com.example.services
 
+import android.app.DownloadManager
+import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.os.Environment
 import android.os.StatFs
+import android.provider.MediaStore
 import androidx.core.content.FileProvider
+import com.example.BuildConfig
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
@@ -33,6 +38,14 @@ sealed interface ApkDownloadState {
     data class Failed(val message: String) : ApkDownloadState
     data object Cancelled : ApkDownloadState
 }
+
+data class ExportedApkResult(
+    val filePath: String,
+    val fileName: String,
+    val sizeMb: Float,
+    val sha256: String,
+    val savedToPublicDownloads: Boolean
+)
 
 object VirgoApkDownloader {
 
@@ -189,5 +202,93 @@ object VirgoApkDownloader {
         }.getOrElse {
             ActionResult(false, "Could not launch installer: ${it.localizedMessage ?: "Allow installing apps in Settings."}")
         }
+    }
+
+    /**
+     * Copies the real currently installed VIRGO AI APK from applicationInfo.sourceDir
+     * into app storage (for FileProvider sharing/install) AND into the public Downloads
+     * folder via MediaStore.Downloads on Android 10+ (zero broad storage permissions).
+     */
+    suspend fun exportInstalledApk(context: Context): Result<ExportedApkResult> = withContext(Dispatchers.IO) {
+        runCatching {
+            val sourcePath = context.applicationInfo.sourceDir
+            val sourceFile = File(sourcePath)
+            if (!sourceFile.exists() || sourceFile.length() == 0L) {
+                error("Could not locate the installed APK on this device.")
+            }
+
+            val safeVersion = BuildConfig.VERSION_NAME.replace(Regex("[^A-Za-z0-9._-]"), "_")
+            val fileName = "VIRGO-AI-v$safeVersion.apk"
+            val appDownloads = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: context.filesDir
+            if (!appDownloads.exists()) appDownloads.mkdirs()
+            val outFile = File(appDownloads, fileName)
+            sourceFile.copyTo(outFile, overwrite = true)
+
+            var savedPublic = false
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                savedPublic = runCatching {
+                    val values = ContentValues().apply {
+                        put(MediaStore.Downloads.DISPLAY_NAME, fileName)
+                        put(MediaStore.Downloads.MIME_TYPE, "application/vnd.android.package-archive")
+                        put(MediaStore.Downloads.IS_PENDING, 1)
+                    }
+                    val resolver = context.contentResolver
+                    val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                        ?: return@runCatching false
+                    resolver.openOutputStream(uri)?.use { out ->
+                        outFile.inputStream().use { input -> input.copyTo(out) }
+                    } ?: return@runCatching false
+                    values.clear()
+                    values.put(MediaStore.Downloads.IS_PENDING, 0)
+                    resolver.update(uri, values, null, null)
+                    true
+                }.getOrDefault(false)
+            }
+
+            val sha = computeSha256(outFile)
+            ExportedApkResult(
+                filePath = outFile.absolutePath,
+                fileName = fileName,
+                sizeMb = outFile.length() / (1024f * 1024f),
+                sha256 = sha,
+                savedToPublicDownloads = savedPublic
+            )
+        }
+    }
+
+    fun shareApk(context: Context, filePath: String): ActionResult {
+        val file = File(filePath)
+        if (!file.exists()) return ActionResult(false, "APK file not found.")
+        return runCatching {
+            val uri = FileProvider.getUriForFile(
+                context,
+                "${context.packageName}.fileprovider",
+                file
+            )
+            val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                type = "application/vnd.android.package-archive"
+                putExtra(Intent.EXTRA_STREAM, uri)
+                putExtra(Intent.EXTRA_SUBJECT, file.name)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            context.startActivity(
+                Intent.createChooser(sendIntent, "Share VIRGO AI APK").apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+            )
+            ActionResult(true, "Opening share sheet for ${file.name}.")
+        }.getOrElse {
+            ActionResult(false, "Could not share APK: ${it.localizedMessage ?: "Try again."}")
+        }
+    }
+
+    fun openDownloadsFolder(context: Context): ActionResult = runCatching {
+        val intent = Intent(DownloadManager.ACTION_VIEW_DOWNLOADS).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        context.startActivity(intent)
+        ActionResult(true, "Opening Downloads folder.")
+    }.getOrElse {
+        ActionResult(false, "Could not open Downloads app automatically — check your Files app.")
     }
 }

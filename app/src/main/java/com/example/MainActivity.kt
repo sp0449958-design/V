@@ -154,6 +154,7 @@ private fun VirgoAppRoot(
     var toolsSection by remember { mutableIntStateOf(0) }
     var showSplash by remember { mutableStateOf(true) }
     var pendingDictationCallback by remember { mutableStateOf<((String) -> Unit)?>(null) }
+    var pendingStartVoiceChat by remember { mutableStateOf(false) }
 
     val statusBanner by viewModel.statusBanner.collectAsStateWithLifecycle()
     val pendingLockConfirm by viewModel.pendingLockConfirm.collectAsStateWithLifecycle()
@@ -190,14 +191,22 @@ private fun VirgoAppRoot(
     ) { granted ->
         if (granted) {
             val cb = pendingDictationCallback
-            if (cb != null) {
-                pendingDictationCallback = null
-                viewModel.voiceRecognizer.startListening(viewModel.settings.value.language, cb)
-            } else {
-                viewModel.startVoiceCommand()
+            when {
+                cb != null -> {
+                    pendingDictationCallback = null
+                    viewModel.voiceRecognizer.startListening(viewModel.settings.value.language, onResult = cb)
+                }
+                pendingStartVoiceChat -> {
+                    pendingStartVoiceChat = false
+                    viewModel.startVoiceChat()
+                }
+                else -> {
+                    viewModel.startVoiceCommand()
+                }
             }
         } else {
             pendingDictationCallback = null
+            pendingStartVoiceChat = false
             viewModel.showMessage("Microphone permission denied. You can still type commands anytime.")
         }
     }
@@ -258,9 +267,21 @@ private fun VirgoAppRoot(
         }
     }
 
+    fun requestMicAndToggleVoiceChat() {
+        if (viewModel.voiceChatActive.value) {
+            viewModel.stopVoiceChat()
+        } else if (viewModel.deviceController.hasPermission(Manifest.permission.RECORD_AUDIO)) {
+            viewModel.startVoiceChat()
+        } else {
+            pendingDictationCallback = null
+            pendingStartVoiceChat = true
+            micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
+
     fun requestMicAndDictate(onResult: (String) -> Unit) {
         if (viewModel.deviceController.hasPermission(Manifest.permission.RECORD_AUDIO)) {
-            viewModel.voiceRecognizer.startListening(viewModel.settings.value.language, onResult)
+            viewModel.voiceRecognizer.startListening(viewModel.settings.value.language, onResult = onResult)
         } else {
             pendingDictationCallback = onResult
             micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
@@ -392,6 +413,7 @@ private fun VirgoAppRoot(
                                 "home" -> DashboardScreen(
                                     viewModel = viewModel,
                                     onRequestMicAndListen = ::requestMicAndListen,
+                                    onToggleVoiceChat = ::requestMicAndToggleVoiceChat,
                                     onOpenChat = { currentTab = "chat" },
                                     onOpenSettings = { currentTab = "settings" },
                                     onOpenNotifications = {
@@ -403,7 +425,8 @@ private fun VirgoAppRoot(
                                 )
                                 "chat" -> ChatScreen(
                                     viewModel = viewModel,
-                                    onRequestMicAndListen = ::requestMicAndListen
+                                    onRequestMicAndListen = ::requestMicAndListen,
+                                    onToggleVoiceChat = ::requestMicAndToggleVoiceChat
                                 )
                                 "control" -> ControlScreen(
                                     viewModel = viewModel,

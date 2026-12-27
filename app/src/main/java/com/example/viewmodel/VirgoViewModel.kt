@@ -27,6 +27,7 @@ import com.example.services.ApkDownloadState
 import com.example.services.CapturedNotification
 import com.example.services.ChatTurn
 import com.example.services.DeviceTelemetry
+import com.example.services.ExportedApkResult
 import com.example.services.InstalledAppItem
 import com.example.services.LiveCurrencyData
 import com.example.services.LiveInfoResult
@@ -52,6 +53,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -130,6 +132,14 @@ class VirgoViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _apkDownloadState = MutableStateFlow<ApkDownloadState>(ApkDownloadState.Idle)
     val apkDownloadState: StateFlow<ApkDownloadState> = _apkDownloadState.asStateFlow()
+    private val _exportedApk = MutableStateFlow<ExportedApkResult?>(null)
+    val exportedApk: StateFlow<ExportedApkResult?> = _exportedApk.asStateFlow()
+    private val _exportingApk = MutableStateFlow(false)
+    val exportingApk: StateFlow<Boolean> = _exportingApk.asStateFlow()
+    private val _voiceChatActive = MutableStateFlow(false)
+    val voiceChatActive: StateFlow<Boolean> = _voiceChatActive.asStateFlow()
+    private var voiceChatTurnInFlight = false
+    private var voiceChatRelistenJob: Job? = null
     private var downloadJob: Job? = null
     private var activeAiJob: Job? = null
 
@@ -241,6 +251,22 @@ class VirgoViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             settingsRepo.settings.collect { s ->
                 ttsService.applyConfig(s.language, s.ttsSpeed, s.ttsPitch, s.ttsVoiceName)
+            }
+        }
+        // Continuous Voice Chat watcher: automatically re-arms mic after VIRGO finishes speaking.
+        viewModelScope.launch {
+            combine(_voiceChatActive, _isThinking, isSpeaking, isListening) { active, thinking, speaking, listening ->
+                active && !thinking && !speaking && !listening
+            }.collect { readyToListen ->
+                voiceChatRelistenJob?.cancel()
+                if (readyToListen && !voiceChatTurnInFlight) {
+                    voiceChatRelistenJob = viewModelScope.launch {
+                        delay(550L)
+                        if (_voiceChatActive.value && !_isThinking.value && !isSpeaking.value && !isListening.value && !voiceChatTurnInFlight) {
+                            listenForVoiceChatTurn()
+                        }
+                    }
+                }
             }
         }
     }
@@ -385,9 +411,76 @@ class VirgoViewModel(application: Application) : AndroidViewModel(application) {
         voiceRecognizer.stopListening()
     }
 
+    fun toggleVoiceChat() {
+        if (_voiceChatActive.value) stopVoiceChat() else startVoiceChat()
+    }
+
+    fun startVoiceChat() {
+        _voiceChatActive.value = true
+        voiceChatTurnInFlight = false
+        _chatError.value = null
+        voiceRecognizer.clearError()
+        ttsService.stop()
+        _statusBanner.value = "Live Voice Chat ON — speak naturally. Say \"Virgo stop\" to end."
+        listenForVoiceChatTurn()
+    }
+
+    fun stopVoiceChat() {
+        _voiceChatActive.value = false
+        voiceChatTurnInFlight = false
+        voiceChatRelistenJob?.cancel()
+        voiceRecognizer.stopListening()
+        _statusBanner.value = "Live Voice Chat ended."
+    }
+
+    private fun listenForVoiceChatTurn() {
+        if (!_voiceChatActive.value) return
+        if (!deviceController.hasPermission(android.Manifest.permission.RECORD_AUDIO)) {
+            _voiceChatActive.value = false
+            _statusBanner.value = "Microphone permission is required for Live Voice Chat."
+            return
+        }
+        voiceRecognizer.startListening(
+            language = settings.value.language,
+            onError = { err ->
+                if (!_voiceChatActive.value) return@startListening
+                when (err) {
+                    android.speech.SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS,
+                    android.speech.SpeechRecognizer.ERROR_AUDIO -> {
+                        _voiceChatActive.value = false
+                        _statusBanner.value = "Live Voice Chat stopped due to a microphone issue."
+                    }
+                    else -> {
+                        // Harmless silence/no-match/busy: quietly listen again after a short pause.
+                        voiceChatRelistenJob?.cancel()
+                        voiceChatRelistenJob = viewModelScope.launch {
+                            delay(750L)
+                            if (_voiceChatActive.value && !_isThinking.value && !isSpeaking.value && !isListening.value && !voiceChatTurnInFlight) {
+                                voiceRecognizer.clearError()
+                                listenForVoiceChatTurn()
+                            }
+                        }
+                    }
+                }
+            }
+        ) { transcript ->
+            val lower = transcript.lowercase().trim()
+            if (lower in setOf("virgo stop", "stop", "stop listening", "exit voice chat", "end voice chat", "band karo", "band gara")) {
+                cancelActiveAiAndSpeech()
+                stopVoiceChat()
+                return@startListening
+            }
+            voiceChatTurnInFlight = true
+            handleUserInput(transcript, speakResponse = true, fromVoice = true)
+        }
+    }
+
     fun handleUserInput(rawText: String, speakResponse: Boolean = true, fromVoice: Boolean = false) {
         val text = rawText.trim()
-        if (text.isBlank()) return
+        if (text.isBlank()) {
+            voiceChatTurnInFlight = false
+            return
+        }
 
         viewModelScope.launch {
             val sessionId = ensureActiveSession()
@@ -439,6 +532,7 @@ class VirgoViewModel(application: Application) : AndroidViewModel(application) {
                     if (speakResponse && currentSettings.autoSpeak && outcome.spokenReply.isNotBlank()) {
                         ttsService.speak(outcome.spokenReply)
                     }
+                    voiceChatTurnInFlight = false
                     refreshTelemetry()
                 }
                 is CommandOutcome.ForwardToAi -> {
@@ -533,6 +627,7 @@ class VirgoViewModel(application: Application) : AndroidViewModel(application) {
         } finally {
             _isThinking.value = false
             _streamingChatText.value = ""
+            voiceChatTurnInFlight = false
             activeAiJob = null
         }
     }
@@ -988,6 +1083,45 @@ class VirgoViewModel(application: Application) : AndroidViewModel(application) {
         _statusBanner.value = res.message
     }
 
+    fun downloadApkFromDirectUrl(rawUrl: String) {
+        val clean = rawUrl.trim()
+        if (!clean.startsWith("https://")) {
+            _apkDownloadState.value = ApkDownloadState.Failed("Please enter a valid https:// APK download link.")
+            return
+        }
+        val inferredVersion = Regex("([0-9]+\\.[0-9]+(?:\\.[0-9]+)?)").find(clean)?.groupValues?.get(1) ?: "latest"
+        startApkDownload(url = clean, versionName = inferredVersion, expectedSha256 = null)
+    }
+
+    fun exportInstalledApk() {
+        if (_exportingApk.value) return
+        viewModelScope.launch {
+            _exportingApk.value = true
+            val res = VirgoApkDownloader.exportInstalledApk(getApplication())
+            _exportingApk.value = false
+            res.onSuccess { exported ->
+                _exportedApk.value = exported
+                _statusBanner.value = if (exported.savedToPublicDownloads) {
+                    "Saved ${exported.fileName} to your Downloads folder!"
+                } else {
+                    "APK ready (${exported.fileName}). Tap Share or Install below."
+                }
+            }.onFailure { err ->
+                _statusBanner.value = err.localizedMessage ?: "Could not export APK."
+            }
+        }
+    }
+
+    fun shareExportedApk(filePath: String) {
+        val res = VirgoApkDownloader.shareApk(getApplication(), filePath)
+        _statusBanner.value = res.message
+    }
+
+    fun openDownloadsFolder() {
+        val res = VirgoApkDownloader.openDownloadsFolder(getApplication())
+        _statusBanner.value = res.message
+    }
+
     // Custom Gallery Theme helpers
     fun importGalleryBackground(uri: Uri) {
         viewModelScope.launch {
@@ -1002,6 +1136,8 @@ class VirgoViewModel(application: Application) : AndroidViewModel(application) {
 
     override fun onCleared() {
         super.onCleared()
+        _voiceChatActive.value = false
+        voiceChatRelistenJob?.cancel()
         voiceRecognizer.stopListening()
         ttsService.shutdown()
         deviceController.release()

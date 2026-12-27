@@ -9,6 +9,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.util.Locale
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 
 data class TtsVoiceInfo(
     val name: String,
@@ -33,6 +34,7 @@ class VirgoTtsService(context: Context) {
     private var currentPitch = 1.08f
     private var currentLanguage = "English"
     private var selectedVoiceName: String = ""
+    private val activeUtteranceIds = ConcurrentHashMap.newKeySet<String>()
 
     init {
         try {
@@ -41,20 +43,24 @@ class VirgoTtsService(context: Context) {
                     _isReady.value = true
                     tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                         override fun onStart(utteranceId: String?) {
+                            utteranceId?.let { activeUtteranceIds.add(it) }
                             _isSpeaking.value = true
                         }
 
                         override fun onDone(utteranceId: String?) {
-                            _isSpeaking.value = false
+                            utteranceId?.let { activeUtteranceIds.remove(it) }
+                            if (activeUtteranceIds.isEmpty()) _isSpeaking.value = false
                         }
 
                         @Deprecated("Deprecated in Java")
                         override fun onError(utteranceId: String?) {
-                            _isSpeaking.value = false
+                            utteranceId?.let { activeUtteranceIds.remove(it) }
+                            if (activeUtteranceIds.isEmpty()) _isSpeaking.value = false
                         }
 
                         override fun onError(utteranceId: String?, errorCode: Int) {
-                            _isSpeaking.value = false
+                            utteranceId?.let { activeUtteranceIds.remove(it) }
+                            if (activeUtteranceIds.isEmpty()) _isSpeaking.value = false
                         }
                     })
                     refreshVoices()
@@ -148,16 +154,26 @@ class VirgoTtsService(context: Context) {
             .replace(Regex("\\s+"), " ")
             .trim()
         if (clean.isBlank()) return
+        val id = UUID.randomUUID().toString()
+        if (flush) activeUtteranceIds.clear()
+        activeUtteranceIds.add(id)
+        _isSpeaking.value = true
         val queueMode = if (flush) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
-        engine.speak(clean, queueMode, null, UUID.randomUUID().toString())
+        val rc = engine.speak(clean, queueMode, null, id)
+        if (rc != TextToSpeech.SUCCESS) {
+            activeUtteranceIds.remove(id)
+            if (activeUtteranceIds.isEmpty()) _isSpeaking.value = false
+        }
     }
 
     fun stop() {
+        activeUtteranceIds.clear()
         tts?.stop()
         _isSpeaking.value = false
     }
 
     fun shutdown() {
+        activeUtteranceIds.clear()
         runCatching {
             tts?.stop()
             tts?.shutdown()

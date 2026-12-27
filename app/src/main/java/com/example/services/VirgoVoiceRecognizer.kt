@@ -28,18 +28,25 @@ class VirgoVoiceRecognizer(private val context: Context) {
     val errorMessage: StateFlow<String?> = _errorMessage.asStateFlow()
 
     private var onFinalCallback: ((String) -> Unit)? = null
+    private var onErrorCallback: ((Int) -> Unit)? = null
 
     fun isAvailable(): Boolean = SpeechRecognizer.isRecognitionAvailable(context)
 
-    fun startListening(language: String, onResult: (String) -> Unit) {
+    fun startListening(
+        language: String,
+        onError: ((Int) -> Unit)? = null,
+        onResult: (String) -> Unit
+    ) {
         if (!isAvailable()) {
             _errorMessage.value = "Speech recognition service is unavailable on this device."
+            onError?.invoke(SpeechRecognizer.ERROR_CLIENT)
             return
         }
         stopListening()
         _errorMessage.value = null
         _partialText.value = ""
         onFinalCallback = onResult
+        onErrorCallback = onError
 
         val langTag = when (language) {
             "Hindi" -> "hi-IN"
@@ -78,11 +85,12 @@ class VirgoVoiceRecognizer(private val context: Context) {
                     SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "Microphone permission is required."
                     SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT ->
                         "Network issue during speech recognition. Basic offline commands remain ready."
-                    SpeechRecognizer.ERROR_NO_MATCH -> "I didn't catch that. Please tap the orb and try again."
+                    SpeechRecognizer.ERROR_NO_MATCH -> "I didn't catch that. Please try again."
                     SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "No speech detected. Whenever you're ready, try again."
                     SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> "Voice engine is busy. Please wait a moment."
                     else -> "Voice input encountered an issue (code $error)."
                 }
+                onErrorCallback?.invoke(error)
             }
 
             override fun onResults(results: Bundle?) {

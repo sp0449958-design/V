@@ -28,11 +28,13 @@ import androidx.compose.material.icons.filled.BatterySaver
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.InstallMobile
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.Widgets
@@ -108,6 +110,8 @@ fun SettingsScreen(
     val overlayRunning by viewModel.overlayRunning.collectAsStateWithLifecycle()
     val wakeServiceState by viewModel.wakeServiceState.collectAsStateWithLifecycle()
     val apkDownloadState by viewModel.apkDownloadState.collectAsStateWithLifecycle()
+    val exportedApk by viewModel.exportedApk.collectAsStateWithLifecycle()
+    val exportingApk by viewModel.exportingApk.collectAsStateWithLifecycle()
 
     var repoSlug by remember(settings.releaseRepoSlug) { mutableStateOf(settings.releaseRepoSlug) }
     var userNameInput by remember(settings.userName) { mutableStateOf(settings.userName) }
@@ -446,38 +450,148 @@ fun SettingsScreen(
                     }
                 }
                 Spacer(modifier = Modifier.height(10.dp))
+                // 1-Tap Working Local APK Export / Save to Downloads
+                Button(
+                    onClick = { viewModel.exportInstalledApk() },
+                    enabled = !exportingApk,
+                    colors = ButtonDefaults.buttonColors(containerColor = VirgoEmerald, contentColor = VirgoVoid),
+                    modifier = Modifier.fillMaxWidth().testTag("export_apk_button")
+                ) {
+                    if (exportingApk) {
+                        CircularProgressIndicator(Modifier.size(18.dp), color = VirgoVoid, strokeWidth = 2.dp)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Saving APK to Downloads...")
+                    } else {
+                        Icon(Icons.Filled.Download, null, Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("DOWNLOAD APK TO PHONE")
+                    }
+                }
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    "Saves the real installed VIRGO-AI-v${BuildConfig.VERSION_NAME}.apk straight into your phone's Downloads folder (works offline, no server needed).",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = VirgoTextSecondary
+                )
+
+                exportedApk?.let { exp ->
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(Color(0xFF0A1D29))
+                            .padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            text = "APK READY — ${exp.fileName} (${String.format(Locale.US, "%.1f MB", exp.sizeMb)})",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = VirgoEmerald,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = if (exp.savedToPublicDownloads) "Saved to Downloads folder & ready to share." else "Saved in app Downloads & ready to share/install.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = VirgoTextSecondary
+                        )
+                        Text(
+                            text = "SHA-256: ${exp.sha256.take(20)}…",
+                            fontFamily = JetBrainsMonoFamily,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = VirgoLavender
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                            OutlinedButton(
+                                onClick = { viewModel.shareExportedApk(exp.filePath) },
+                                modifier = Modifier.weight(1f).testTag("share_apk_button")
+                            ) {
+                                Icon(Icons.Filled.Share, null, Modifier.size(16.dp), tint = VirgoCyanGlow)
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Share", color = VirgoCyanGlow)
+                            }
+                            OutlinedButton(
+                                onClick = { viewModel.openDownloadsFolder() },
+                                modifier = Modifier.weight(1f).testTag("open_downloads_button")
+                            ) {
+                                Icon(Icons.Filled.FolderOpen, null, Modifier.size(16.dp), tint = VirgoLavender)
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Downloads", color = VirgoLavender)
+                            }
+                        }
+                        Button(
+                            onClick = { viewModel.installDownloadedApk(exp.filePath) },
+                            colors = ButtonDefaults.buttonColors(containerColor = VirgoCyan, contentColor = VirgoVoid),
+                            modifier = Modifier.fillMaxWidth().testTag("install_exported_apk_button")
+                        ) {
+                            Icon(Icons.Filled.InstallMobile, null, Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("INSTALL / REINSTALL APK")
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
+                val isDirectHttps = repoSlug.trim().startsWith("https://")
                 OutlinedTextField(
                     value = repoSlug,
                     onValueChange = { repoSlug = it },
-                    label = { Text("GitHub Releases repo (owner/repo)") },
-                    placeholder = { Text("e.g., yourname/virgo-ai-android", color = VirgoTextMuted) },
+                    label = { Text("Online Update: GitHub repo or direct https:// APK URL") },
+                    placeholder = { Text("owner/repo or https://.../virgo-ai.apk", color = VirgoTextMuted) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth().testTag("update_repo_input")
                 )
                 Spacer(modifier = Modifier.height(8.dp))
-                Button(
-                    onClick = { viewModel.checkForUpdates(repoSlug) },
-                    enabled = !checkingUpdates,
-                    colors = ButtonDefaults.buttonColors(containerColor = VirgoCyan, contentColor = VirgoVoid),
-                    modifier = Modifier.fillMaxWidth().testTag("check_updates_button")
-                ) {
-                    if (checkingUpdates) {
-                        CircularProgressIndicator(Modifier.size(18.dp), color = VirgoVoid, strokeWidth = 2.dp)
-                    } else {
-                        Icon(Icons.Filled.Refresh, null, Modifier.size(18.dp))
+                if (isDirectHttps) {
+                    Button(
+                        onClick = { viewModel.downloadApkFromDirectUrl(repoSlug) },
+                        enabled = apkDownloadState !is ApkDownloadState.Downloading,
+                        colors = ButtonDefaults.buttonColors(containerColor = VirgoViolet),
+                        modifier = Modifier.fillMaxWidth().testTag("download_direct_url_button")
+                    ) {
+                        Icon(Icons.Filled.Download, null, Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("Check Latest Release")
+                        Text("DOWNLOAD APK FROM LINK")
                     }
+                } else {
+                    Button(
+                        onClick = { viewModel.checkForUpdates(repoSlug) },
+                        enabled = !checkingUpdates,
+                        colors = ButtonDefaults.buttonColors(containerColor = VirgoCyan, contentColor = VirgoVoid),
+                        modifier = Modifier.fillMaxWidth().testTag("check_updates_button")
+                    ) {
+                        if (checkingUpdates) {
+                            CircularProgressIndicator(Modifier.size(18.dp), color = VirgoVoid, strokeWidth = 2.dp)
+                        } else {
+                            Icon(Icons.Filled.Refresh, null, Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Check Latest Release")
+                        }
+                    }
+                }
+
+                // Always show direct HTTPS download progress/status even without GitHub Release lookup
+                if (isDirectHttps && apkDownloadState !is ApkDownloadState.Idle) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    ApkDownloadStatusBlock(
+                        state = apkDownloadState,
+                        onCancel = { viewModel.cancelApkDownload() },
+                        onRetry = { viewModel.downloadApkFromDirectUrl(repoSlug) },
+                        onInstall = { path -> viewModel.installDownloadedApk(path) }
+                    )
                 }
 
                 Spacer(modifier = Modifier.height(8.dp))
                 when (val res = updateResult) {
                     null -> {
-                        Text(
-                            "Configure your GitHub Releases repository above to check real signed APK updates over HTTPS. No placeholder URL is included.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = VirgoTextSecondary
-                        )
+                        if (!isDirectHttps) {
+                            Text(
+                                "Paste a GitHub Releases repo (owner/repo) or a direct https:// APK link above to download updates over HTTPS.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = VirgoTextSecondary
+                            )
+                        }
                     }
                     UpdateCheckResult.NotConfigured -> {
                         Text(
@@ -515,90 +629,13 @@ fun SettingsScreen(
                             Text(info.releaseNotes, style = MaterialTheme.typography.bodySmall, color = VirgoTextSecondary)
                             if (info.apkDownloadUrl != null) {
                                 Spacer(modifier = Modifier.height(8.dp))
-                                when (val dl = apkDownloadState) {
-                                    is ApkDownloadState.Downloading -> {
-                                        Text(
-                                            text = "DOWNLOADING VIRGO AI... ${dl.progressPercent}%",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = VirgoCyanGlow,
-                                            fontWeight = FontWeight.Bold
-                                        )
-                                        LinearProgressIndicator(
-                                            progress = { (dl.progressPercent / 100f).coerceIn(0f, 1f) },
-                                            color = VirgoCyanGlow,
-                                            trackColor = Color(0xFF1A2952),
-                                            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)
-                                        )
-                                        Text(
-                                            text = if (dl.totalMb > 0f) {
-                                                String.format(Locale.US, "%.1f MB / %.1f MB", dl.downloadedMb, dl.totalMb)
-                                            } else {
-                                                String.format(Locale.US, "%.1f MB downloaded", dl.downloadedMb)
-                                            },
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = VirgoTextSecondary
-                                        )
-                                        OutlinedButton(
-                                            onClick = { viewModel.cancelApkDownload() },
-                                            modifier = Modifier.fillMaxWidth().testTag("cancel_apk_download_button")
-                                        ) {
-                                            Text("Cancel Download", color = VirgoRose)
-                                        }
-                                    }
-                                    is ApkDownloadState.Completed -> {
-                                        Text(
-                                            text = "DOWNLOAD COMPLETE — ${dl.fileName}",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = VirgoEmerald,
-                                            fontWeight = FontWeight.Bold
-                                        )
-                                        Text(
-                                            text = when (dl.checksumVerified) {
-                                                true -> "SHA-256 checksum verified!"
-                                                null -> "SHA-256: ${dl.sha256.take(18)}… (computed locally)"
-                                                false -> "Checksum mismatch"
-                                            },
-                                            fontFamily = JetBrainsMonoFamily,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = if (dl.checksumVerified == true) VirgoEmerald else VirgoLavender
-                                        )
-                                        Button(
-                                            onClick = { viewModel.installDownloadedApk(dl.filePath) },
-                                            colors = ButtonDefaults.buttonColors(containerColor = VirgoEmerald, contentColor = VirgoVoid),
-                                            modifier = Modifier.fillMaxWidth().testTag("install_apk_button")
-                                        ) {
-                                            Icon(Icons.Filled.InstallMobile, null, Modifier.size(18.dp))
-                                            Spacer(modifier = Modifier.width(6.dp))
-                                            Text("INSTALL VIRGO AI")
-                                        }
-                                    }
-                                    is ApkDownloadState.Failed -> {
-                                        Text(dl.message, style = MaterialTheme.typography.bodySmall, color = VirgoRose)
-                                        Button(
-                                            onClick = { viewModel.startApkDownload(info.apkDownloadUrl, info.latestVersion, info.sha256Hint) },
-                                            colors = ButtonDefaults.buttonColors(containerColor = VirgoAmber, contentColor = VirgoVoid),
-                                            modifier = Modifier.fillMaxWidth().testTag("retry_apk_download_button")
-                                        ) {
-                                            Icon(Icons.Filled.Refresh, null, Modifier.size(18.dp))
-                                            Spacer(modifier = Modifier.width(6.dp))
-                                            Text("RETRY DOWNLOAD")
-                                        }
-                                    }
-                                    ApkDownloadState.Idle, ApkDownloadState.Cancelled -> {
-                                        if (dl is ApkDownloadState.Cancelled) {
-                                            Text("Download cancelled. Partial progress can resume if supported by the server.", style = MaterialTheme.typography.labelSmall, color = VirgoAmber)
-                                        }
-                                        Button(
-                                            onClick = { viewModel.startApkDownload(info.apkDownloadUrl, info.latestVersion, info.sha256Hint) },
-                                            colors = ButtonDefaults.buttonColors(containerColor = VirgoEmerald, contentColor = VirgoVoid),
-                                            modifier = Modifier.fillMaxWidth().testTag("download_apk_button")
-                                        ) {
-                                            Icon(Icons.Filled.Download, null, Modifier.size(18.dp))
-                                            Spacer(modifier = Modifier.width(6.dp))
-                                            Text(if (info.isUpdateAvailable) "DOWNLOAD LATEST APK" else "DOWNLOAD RELEASE APK")
-                                        }
-                                    }
-                                }
+                                ApkDownloadStatusBlock(
+                                    state = apkDownloadState,
+                                    idleButtonLabel = if (info.isUpdateAvailable) "DOWNLOAD LATEST APK" else "DOWNLOAD RELEASE APK",
+                                    onCancel = { viewModel.cancelApkDownload() },
+                                    onRetry = { viewModel.startApkDownload(info.apkDownloadUrl, info.latestVersion, info.sha256Hint) },
+                                    onInstall = { path -> viewModel.installDownloadedApk(path) }
+                                )
                             } else {
                                 Text("No .apk asset attached to this release.", style = MaterialTheme.typography.bodySmall, color = VirgoAmber)
                             }
@@ -671,6 +708,119 @@ private fun PermissionRow(label: String, granted: Boolean, onAction: () -> Unit)
         }
         TextButton(onClick = onAction) {
             Text(if (granted) "Manage" else "Grant", color = if (granted) VirgoTextSecondary else VirgoCyanGlow)
+        }
+    }
+}
+
+@Composable
+private fun ApkDownloadStatusBlock(
+    state: ApkDownloadState,
+    onCancel: () -> Unit,
+    onRetry: () -> Unit,
+    onInstall: (String) -> Unit,
+    idleButtonLabel: String? = null
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        when (state) {
+            is ApkDownloadState.Downloading -> {
+                Text(
+                    text = "DOWNLOADING VIRGO AI... ${state.progressPercent}%",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = VirgoCyanGlow,
+                    fontWeight = FontWeight.Bold
+                )
+                LinearProgressIndicator(
+                    progress = { (state.progressPercent / 100f).coerceIn(0f, 1f) },
+                    color = VirgoCyanGlow,
+                    trackColor = Color(0xFF1A2952),
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)
+                )
+                Text(
+                    text = if (state.totalMb > 0f) {
+                        String.format(Locale.US, "%.1f MB / %.1f MB", state.downloadedMb, state.totalMb)
+                    } else {
+                        String.format(Locale.US, "%.1f MB downloaded", state.downloadedMb)
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = VirgoTextSecondary
+                )
+                OutlinedButton(
+                    onClick = onCancel,
+                    modifier = Modifier.fillMaxWidth().testTag("cancel_apk_download_button")
+                ) {
+                    Text("Cancel Download", color = VirgoRose)
+                }
+            }
+            is ApkDownloadState.Completed -> {
+                Text(
+                    text = "DOWNLOAD COMPLETE — ${state.fileName}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = VirgoEmerald,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = when (state.checksumVerified) {
+                        true -> "SHA-256 checksum verified!"
+                        null -> "SHA-256: ${state.sha256.take(18)}… (computed locally)"
+                        false -> "Checksum mismatch"
+                    },
+                    fontFamily = JetBrainsMonoFamily,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (state.checksumVerified == true) VirgoEmerald else VirgoLavender
+                )
+                Button(
+                    onClick = { onInstall(state.filePath) },
+                    colors = ButtonDefaults.buttonColors(containerColor = VirgoEmerald, contentColor = VirgoVoid),
+                    modifier = Modifier.fillMaxWidth().testTag("install_apk_button")
+                ) {
+                    Icon(Icons.Filled.InstallMobile, null, Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("INSTALL VIRGO AI")
+                }
+            }
+            is ApkDownloadState.Failed -> {
+                Text(state.message, style = MaterialTheme.typography.bodySmall, color = VirgoRose)
+                Button(
+                    onClick = onRetry,
+                    colors = ButtonDefaults.buttonColors(containerColor = VirgoAmber, contentColor = VirgoVoid),
+                    modifier = Modifier.fillMaxWidth().testTag("retry_apk_download_button")
+                ) {
+                    Icon(Icons.Filled.Refresh, null, Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("RETRY DOWNLOAD")
+                }
+            }
+            ApkDownloadState.Cancelled -> {
+                Text(
+                    "Download cancelled. Partial progress can resume if supported by the server.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = VirgoAmber
+                )
+                if (idleButtonLabel != null) {
+                    Button(
+                        onClick = onRetry,
+                        colors = ButtonDefaults.buttonColors(containerColor = VirgoEmerald, contentColor = VirgoVoid),
+                        modifier = Modifier.fillMaxWidth().testTag("download_apk_button")
+                    ) {
+                        Icon(Icons.Filled.Download, null, Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(idleButtonLabel)
+                    }
+                }
+            }
+            ApkDownloadState.Idle -> {
+                if (idleButtonLabel != null) {
+                    Button(
+                        onClick = onRetry,
+                        colors = ButtonDefaults.buttonColors(containerColor = VirgoEmerald, contentColor = VirgoVoid),
+                        modifier = Modifier.fillMaxWidth().testTag("download_apk_button")
+                    ) {
+                        Icon(Icons.Filled.Download, null, Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(idleButtonLabel)
+                    }
+                }
+            }
         }
     }
 }

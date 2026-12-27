@@ -33,6 +33,7 @@ import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Forum
+import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Stop
@@ -69,6 +70,7 @@ import com.example.data.ChatMessageEntity
 import com.example.ui.components.VirgoGlassCard
 import com.example.ui.components.VirgoMarkdownText
 import com.example.ui.components.VirgoOrb
+import com.example.ui.components.VoiceWaveform
 import com.example.ui.theme.VirgoCyan
 import com.example.ui.theme.VirgoCyanGlow
 import com.example.ui.theme.VirgoEmerald
@@ -90,6 +92,7 @@ import kotlinx.coroutines.launch
 fun ChatScreen(
     viewModel: VirgoViewModel,
     onRequestMicAndListen: () -> Unit,
+    onToggleVoiceChat: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -101,6 +104,9 @@ fun ChatScreen(
     val isThinking by viewModel.isThinking.collectAsStateWithLifecycle()
     val isListening by viewModel.isListening.collectAsStateWithLifecycle()
     val isSpeaking by viewModel.isSpeaking.collectAsStateWithLifecycle()
+    val voiceChatActive by viewModel.voiceChatActive.collectAsStateWithLifecycle()
+    val amplitude by viewModel.voiceAmplitude.collectAsStateWithLifecycle()
+    val partialText by viewModel.voicePartialText.collectAsStateWithLifecycle()
     val chatError by viewModel.chatError.collectAsStateWithLifecycle()
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val detectedTone by viewModel.lastDetectedTone.collectAsStateWithLifecycle()
@@ -166,11 +172,39 @@ fun ChatScreen(
             }
         }
 
-        // Language chips
+        // Language chips + Live Voice Chat toggle
         LazyRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier.padding(vertical = 6.dp)
         ) {
+            item {
+                Surface(
+                    onClick = onToggleVoiceChat,
+                    shape = RoundedCornerShape(999.dp),
+                    color = if (voiceChatActive) VirgoEmerald.copy(alpha = 0.25f) else VirgoViolet.copy(alpha = 0.26f),
+                    border = BorderStroke(1.dp, if (voiceChatActive) VirgoEmerald else VirgoLavender),
+                    modifier = Modifier.testTag("chat_voice_chat_toggle")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (voiceChatActive) Icons.Filled.GraphicEq else Icons.Filled.Mic,
+                            contentDescription = "Live voice chat",
+                            tint = if (voiceChatActive) VirgoEmerald else VirgoLavender,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = if (voiceChatActive) "Voice Chat ON" else "Live Voice Chat",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (voiceChatActive) VirgoEmerald else VirgoTextPrimary
+                        )
+                    }
+                }
+            }
             items(languages) { lang ->
                 val selected = settings.language == lang
                 Surface(
@@ -189,6 +223,61 @@ fun ChatScreen(
                         color = if (selected) VirgoCyanGlow else VirgoTextSecondary,
                         modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
                     )
+                }
+            }
+        }
+
+        // Active Continuous Voice Chat Status HUD
+        if (voiceChatActive) {
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = Color(0xCC0B1D34),
+                border = BorderStroke(1.dp, if (isListening) VirgoEmerald else VirgoCyan.copy(alpha = 0.45f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 6.dp)
+                    .testTag("voice_chat_active_banner")
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    VoiceWaveform(
+                        isActive = isListening || isSpeaking,
+                        amplitude = if (isListening) amplitude else 0.45f,
+                        color = when {
+                            isListening -> VirgoEmerald
+                            isSpeaking -> VirgoCyanGlow
+                            else -> VirgoLavender
+                        }
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = when {
+                                isListening -> "Listening to you..."
+                                isThinking -> "Thinking..."
+                                isSpeaking -> "Speaking (auto-resumes listening)"
+                                else -> "Ready — speak anytime"
+                            },
+                            style = MaterialTheme.typography.labelMedium,
+                            color = VirgoTextPrimary
+                        )
+                        if (partialText.isNotBlank() && isListening) {
+                            Text(
+                                text = "\"$partialText\"",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = VirgoCyanGlow,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                    TextButton(onClick = { viewModel.stopVoiceChat() }) {
+                        Text("End", color = VirgoRose)
+                    }
                 }
             }
         }
@@ -317,17 +406,21 @@ fun ChatScreen(
         ) {
             IconButton(
                 onClick = {
-                    if (isListening) viewModel.stopVoiceCommand() else onRequestMicAndListen()
+                    when {
+                        voiceChatActive -> viewModel.stopVoiceChat()
+                        isListening -> viewModel.stopVoiceCommand()
+                        else -> onRequestMicAndListen()
+                    }
                 },
                 modifier = Modifier
                     .clip(CircleShape)
-                    .background(if (isListening) VirgoRose else Color(0xFF132046))
+                    .background(if (isListening || voiceChatActive) VirgoRose else Color(0xFF132046))
                     .testTag("chat_mic_button")
             ) {
                 Icon(
-                    imageVector = if (isListening) Icons.Filled.Stop else Icons.Filled.Mic,
-                    contentDescription = "Voice input",
-                    tint = if (isListening) VirgoVoid else VirgoCyanGlow
+                    imageVector = if (isListening || voiceChatActive) Icons.Filled.Stop else Icons.Filled.Mic,
+                    contentDescription = if (voiceChatActive) "Stop voice chat" else "Voice input",
+                    tint = if (isListening || voiceChatActive) VirgoVoid else VirgoCyanGlow
                 )
             }
             OutlinedTextField(

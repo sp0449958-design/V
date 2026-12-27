@@ -116,12 +116,14 @@ fun DashboardScreen(
     onOpenNotifications: () -> Unit,
     onOpenTools: () -> Unit,
     onRequestOverlayPermission: () -> Unit,
+    onToggleVoiceChat: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val orbState by viewModel.orbState.collectAsStateWithLifecycle()
     val isListening by viewModel.isListening.collectAsStateWithLifecycle()
     val isSpeaking by viewModel.isSpeaking.collectAsStateWithLifecycle()
     val isThinking by viewModel.isThinking.collectAsStateWithLifecycle()
+    val voiceChatActive by viewModel.voiceChatActive.collectAsStateWithLifecycle()
     val overlayRunning by viewModel.overlayRunning.collectAsStateWithLifecycle()
     val amplitude by viewModel.voiceAmplitude.collectAsStateWithLifecycle()
     val partialText by viewModel.voicePartialText.collectAsStateWithLifecycle()
@@ -395,6 +397,33 @@ fun DashboardScreen(
                         Icon(Icons.Filled.Stop, contentDescription = "Stop VIRGO", tint = VirgoRose, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(4.dp))
                         Text("Stop (\"Virgo stop\")", color = VirgoRose, style = MaterialTheme.typography.labelMedium)
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(6.dp))
+                Surface(
+                    onClick = onToggleVoiceChat,
+                    shape = RoundedCornerShape(999.dp),
+                    color = if (voiceChatActive) VirgoEmerald.copy(alpha = 0.24f) else VirgoViolet.copy(alpha = 0.22f),
+                    border = BorderStroke(1.dp, if (voiceChatActive) VirgoEmerald else VirgoLavender.copy(alpha = 0.7f)),
+                    modifier = Modifier.testTag("home_voice_chat_toggle")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (voiceChatActive) Icons.Filled.Stop else Icons.Filled.Mic,
+                            contentDescription = if (voiceChatActive) "End live voice chat" else "Start live voice chat",
+                            tint = if (voiceChatActive) VirgoEmerald else VirgoLavender,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = if (voiceChatActive) "Live Voice Chat ON · Tap to End" else "Start Live Voice Chat",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (voiceChatActive) VirgoEmerald else VirgoTextPrimary
+                        )
                     }
                 }
 
